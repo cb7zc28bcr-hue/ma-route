@@ -118,6 +118,7 @@ label.f input[type=range]{padding:0;accent-color:var(--acc);border:0;background:
         <div class="row">
           <button id="bTrainer">Connecter le home trainer</button>
           <button id="bHr">Ceinture cardio</button>
+          <button id="bAll">Voir tous les appareils</button>
         </div>
         <span class="info" id="btInfo">Pas connecté : mode simulation (curseur ou flèches ↑ ↓).</span>
         <p class="note">Bluetooth : Chrome ou Edge sur ordinateur ou Android. Trainers compatibles FTMS (Wahoo, Tacx, Elite, Saris, JetBlack…).</p>
@@ -237,10 +238,15 @@ addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;
 /* ---------- Bluetooth ---------- */
 const BT={dev:null,cp:null,q:Promise.resolve(),crank:null,crankT:0};
 function btMsg(t,cls){const i=$('btInfo');i.textContent=t;i.className='info '+(cls||'')}
+const U=n=>'0000'+n.toString(16).padStart(4,'0')+'-0000-1000-8000-00805f9b34fb';
+const FTMS=U(0x1826),CPS=U(0x1818),BIKE=U(0x2AD2),CTRL=U(0x2AD9),PWR=U(0x2A63),HRS=U(0x180D),HRM=U(0x2A37);
+let stage='';
+function errText(e){if(e==null)return 'inconnue';if(typeof e!=='object')return String(e);return [e.name,e.message].filter(Boolean).join(' : ')||String(e)}
 function btErr(e){
-  if(e&&e.name==='NotFoundError')return; // annulé par l'utilisateur
-  if(e&&(e.name==='SecurityError'||e.name==='NotAllowedError'))btMsg("Le Bluetooth est bloqué dans cet aperçu. Ouvrez le fichier ma-route.html directement dans Chrome ou Edge.",'err');
-  else btMsg('Connexion impossible : '+(e&&e.message||e),'err');
+  const t=errText(e);
+  if(e&&e.name==='NotFoundError'&&/cancel|annul/i.test(t))return btMsg('Recherche annulée.');
+  if(e&&(e.name==='SecurityError'||e.name==='NotAllowedError'))return btMsg("Le Bluetooth est bloqué ici. Ouvrez la page dans Chrome, Edge ou Bluefy (adresse https://).",'err');
+  btMsg('Connexion impossible (étape : '+stage+') — '+t+'. Fermez Zwift et l\'appli Wahoo, pédalez, puis réessayez ou touchez « Voir tous les appareils ».','err');
 }
 function noBT(){btMsg("Ce navigateur n'a pas le Bluetooth web. Utilisez Chrome ou Edge (ordinateur, Android) ; sur iPhone, l'appli Bluefy.",'err')}
 function cpWrite(bytes){
@@ -265,31 +271,40 @@ function parsePower(dv){
       if(dr>0&&dt>0){live.cad=Math.min(200,dr/dt*60);BT.crankT=now}else if(now-BT.crankT>3000)live.cad=0}
     BT.crank={rev,t}}
 }
-$('bTrainer').onclick=async()=>{
+async function connectTrainer(all){
   if(!navigator.bluetooth)return noBT();
   try{
-    const dev=await navigator.bluetooth.requestDevice({filters:[{services:[0x1826]},{services:[0x1818]}],optionalServices:[0x1826,0x1818]});
+    stage='choix de l\'appareil';
+    const opts=all?{acceptAllDevices:true,optionalServices:[FTMS,CPS]}
+      :{filters:[{services:[FTMS]},{services:[CPS]},{namePrefix:'KICKR'},{namePrefix:'Wahoo'}],optionalServices:[FTMS,CPS]};
+    const dev=await navigator.bluetooth.requestDevice(opts);
     btMsg('Connexion à '+(dev.name||'home trainer')+'…');
-    dev.addEventListener('gattserverdisconnected',()=>{BT.cp=null;live.t=0;btMsg('Home trainer déconnecté. Reconnectez-le pour continuer.','err');$('simBox').classList.add('on')});
+    try{dev.addEventListener('gattserverdisconnected',()=>{BT.cp=null;BT.dev=null;live.t=0;btMsg('Home trainer déconnecté. Reconnectez-le pour continuer.','err');$('simBox').classList.add('on')})}catch(e){}
+    stage='connexion';
     const srv=await dev.gatt.connect();BT.dev=dev;
-    let ftms=null;try{ftms=await srv.getPrimaryService(0x1826)}catch(e){}
+    stage='lecture des services';
+    let ftms=null;try{ftms=await srv.getPrimaryService(FTMS)}catch(e){}
     if(ftms){
-      const data=await ftms.getCharacteristic(0x2AD2);data.addEventListener('characteristicvaluechanged',e=>parseBike(e.target.value));await data.startNotifications();
-      try{const cp=await ftms.getCharacteristic(0x2AD9);await cp.startNotifications();BT.cp=cp;await cpWrite([0x00]);await cpWrite([0x07]);
+      stage='données du trainer';
+      const data=await ftms.getCharacteristic(BIKE);data.addEventListener('characteristicvaluechanged',e=>parseBike(e.target.value));await data.startNotifications();
+      try{stage='contrôle de la résistance';const cp=await ftms.getCharacteristic(CTRL);await cp.startNotifications();BT.cp=cp;await cpWrite([0x00]);await cpWrite([0x07]);
         btMsg((dev.name||'Home trainer')+' connecté · la résistance suit la pente','ok')}
-      catch(e){btMsg((dev.name||'Home trainer')+' connecté (puissance seulement, pas de contrôle de résistance)','ok')}
+      catch(e){btMsg((dev.name||'Home trainer')+' connecté (puissance seulement, pas de contrôle de résistance : '+errText(e)+')','ok')}
     }else{
-      const ps=await srv.getPrimaryService(0x1818);const m=await ps.getCharacteristic(0x2A63);
+      stage='capteur de puissance';
+      const ps=await srv.getPrimaryService(CPS);const m=await ps.getCharacteristic(PWR);
       m.addEventListener('characteristicvaluechanged',e=>parsePower(e.target.value));await m.startNotifications();
-      btMsg((dev.name||'Capteur')+' connecté (capteur de puissance, sans contrôle de résistance)','ok');
+      btMsg((dev.name||'Capteur')+' connecté (capteur de puissance, sans contrôle de résistance). Mettez à jour le firmware dans l\'appli Wahoo.','ok');
     }
     $('simBox').classList.remove('on');lastSent=null;
   }catch(e){btErr(e)}
-};
+}
+$('bTrainer').onclick=()=>connectTrainer(false);
+$('bAll').onclick=()=>connectTrainer(true);
 $('bHr').onclick=async()=>{
   if(!navigator.bluetooth)return noBT();
-  try{const dev=await navigator.bluetooth.requestDevice({filters:[{services:[0x180D]}]});const srv=await dev.gatt.connect();
-    const c=await(await srv.getPrimaryService(0x180D)).getCharacteristic(0x2A37);
+  try{const dev=await navigator.bluetooth.requestDevice({filters:[{services:[HRS]}]});const srv=await dev.gatt.connect();
+    const c=await(await srv.getPrimaryService(HRS)).getCharacteristic(HRM);
     c.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;live.hr=(v.getUint8(0)&1)?v.getUint16(1,true):v.getUint8(1)});
     await c.startNotifications();BT.hrDev=dev;$('bHr').textContent='Cardio connecté';
     dev.addEventListener('gattserverdisconnected',()=>{BT.hrDev=null;live.hr=null;$('bHr').textContent='Ceinture cardio'});
