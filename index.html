@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ma Route — vélo virtuel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: un compteur de vélo sur la route : franc, lisible en plein effort.
+   IDEA: l'écran d'un home trainer : la route devant, les chiffres en surimpression.
+   PICTURE: la route 3D en plein écran, dessinée d'après votre GPX, avec le cycliste qui pédale.
+   COLOUR and TYPE: ciel bleu, prés verts, asphalte, accent orange signalisation #ff5a1f ; Barlow Condensed pour les chiffres, Inter pour le texte.
+   LAYOUT: scène plein écran ; cartes compteurs en haut, profil d'altitude en bas, panneau de départ au centre. */
+:root{color-scheme:light dark;--panel:light-dark(rgba(255,255,255,.92),rgba(16,22,28,.9));--ink:light-dark(#111820,#eef3f6);--mute:light-dark(#56636e,#a3b1bb);--line:light-dark(#d5dde3,#2c3943);--acc:#ff5a1f;--ok:#1f9d55;--field:light-dark(#fff,#0c1116)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden;background:#8fc3e6}
+.stage{position:fixed;inset:0}
+#scene{position:absolute;inset:0;width:100%;height:100%;display:block}
+.num{font-family:"Barlow Condensed",Inter,sans-serif;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.card{background:var(--panel);border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.18);backdrop-filter:blur(6px)}
+.hud{position:absolute;top:12px;display:flex;gap:8px;flex-wrap:wrap;max-width:calc(50% - 16px)}
+.hud.l{left:12px}.hud.r{right:12px;justify-content:flex-end}
+.m{padding:8px 14px;min-width:92px}
+.m b{display:block;font-size:13px;font-weight:600;color:var(--mute)}
+.m .num{font-size:40px}.m small{font-size:15px;font-weight:500;color:var(--mute);margin-left:3px;font-family:"Barlow Condensed",sans-serif}
+.m.big .num{font-size:56px;color:var(--acc)}
+#grade .num{transition:color .3s}
+#mini{width:150px;height:110px;display:block;padding:6px}
+.bottom{position:absolute;left:12px;right:12px;bottom:12px;display:flex;gap:8px;align-items:stretch}
+.profile{flex:1;position:relative;height:96px;overflow:hidden}
+#prof{position:absolute;inset:0;width:100%;height:100%}
+.ctl{display:flex;flex-direction:column;gap:6px;padding:8px;justify-content:center}
+button{font:600 15px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--ink);cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button.go{background:var(--acc);border-color:var(--acc);color:#fff;font-size:18px;min-height:52px}
+button:disabled{opacity:.5;cursor:default}
+.sim{padding:8px 12px;display:none;align-items:center;gap:10px}
+.sim.on{display:flex}
+.sim input{width:140px;accent-color:var(--acc)}
+.overlay{position:absolute;inset:0;display:grid;place-items:center;padding:16px;background:rgba(10,20,30,.25)}
+.overlay[hidden]{display:none}
+.panel{width:min(640px,100%);max-height:100%;overflow:auto;padding:clamp(18px,3vw,30px)}
+h1{font:700 clamp(32px,5vw,46px)/1.05 "Barlow Condensed",sans-serif;margin:0 0 4px;text-wrap:balance}
+.lead{color:var(--mute);margin:0 0 18px}
+.step{border-top:1px solid var(--line);padding:14px 0;display:grid;gap:10px}
+.step h2{font:600 17px Inter,sans-serif;margin:0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:14px;text-align:center;color:var(--mute);cursor:pointer}
+.drop.hot{border-color:var(--acc);color:var(--ink)}
+.drop input{display:none}
+.info{font-size:15px}.info.ok{color:var(--ok)}.info.err{color:#d23b1f}
+label.f{display:grid;gap:4px;font-size:14px;color:var(--mute);flex:1 1 140px}
+label.f input{font:16px Inter,sans-serif;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--ink)}
+label.f input[type=range]{padding:0;accent-color:var(--acc);border:0;background:none}
+.note{font-size:13px;color:var(--mute);margin:0}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}
+.sum div{background:var(--field);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+.sum b{display:block;font-size:13px;color:var(--mute);font-weight:600}.sum .num{font-size:30px}
+.toast{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:12px 18px;font-weight:600;display:none;max-width:90%;text-align:center}
+@media(max-width:600px){.m{padding:6px 10px;min-width:70px}.m .num{font-size:28px}.m.big .num{font-size:38px}.m b{font-size:13px}#mini{width:96px;height:76px}.profile{height:70px}.hud{max-width:calc(50% - 12px);gap:6px}.bottom{flex-wrap:wrap}.ctl{flex-direction:row}.sim{order:-1;flex:1 1 100%}}
+@media(prefers-reduced-motion:reduce){#grade .num{transition:none}}
+</style>
+</head>
+<body>
+<div class="stage">
+  <canvas id="scene" aria-label="Vue 3D de la route"></canvas>
+
+  <div class="hud l">
+    <div class="card m big"><b>Puissance</b><span class="num" id="vPow">0</span><small>W</small></div>
+    <div class="card m"><b>Vitesse</b><span class="num" id="vSpd">0</span><small>km/h</small></div>
+    <div class="card m"><b>Cadence</b><span class="num" id="vCad">–</span><small>rpm</small></div>
+    <div class="card m" id="hrBox" hidden><b>Cardio</b><span class="num" id="vHr">–</span><small>bpm</small></div>
+  </div>
+  <div class="hud r">
+    <div class="card m" id="grade"><b>Pente</b><span class="num" id="vGr">0,0</span><small>%</small></div>
+    <div class="card m"><b>Distance</b><span class="num" id="vDist">0,00</span><small id="vTot">/ 0 km</small></div>
+    <div class="card m"><b>Temps</b><span class="num" id="vTime">0:00</span></div>
+    <div class="card"><canvas id="mini" aria-label="Carte du parcours"></canvas></div>
+  </div>
+
+  <div class="bottom">
+    <div class="card sim" id="simBox">
+      <span style="font-size:14px;color:var(--mute)">Simulation</span>
+      <input type="range" id="simPow" min="0" max="500" step="5" value="180" aria-label="Puissance simulée">
+      <span class="num" style="font-size:24px"><span id="simVal">180</span> W</span>
+    </div>
+    <div class="card profile"><canvas id="prof" aria-label="Profil d'altitude"></canvas></div>
+    <div class="card ctl">
+      <button id="bPause">Pause</button>
+      <button id="bMenu">Réglages</button>
+    </div>
+  </div>
+
+  <div class="overlay" id="ov">
+    <div class="card panel">
+      <h1 id="pTitle">Roulez votre propre parcours</h1>
+      <p class="lead" id="pLead">Chargez un fichier GPX, connectez votre home trainer, et la résistance suit les pentes de la route.</p>
+
+      <div id="summary" hidden>
+        <div class="sum" id="sumGrid"></div>
+      </div>
+
+      <div class="step">
+        <h2>1. Le parcours</h2>
+        <label class="drop" id="drop">
+          <input type="file" id="file" accept=".gpx,application/gpx+xml">
+          Déposez un fichier <strong>.gpx</strong> ici, ou cliquez pour le choisir
+        </label>
+        <div class="row"><button id="bDemo">Essayer la boucle de démo</button><span class="info" id="routeInfo"></span></div>
+        <p class="note">Créez votre GPX dans Strava, Komoot, Garmin Connect ou RideWithGPS, ou exportez une sortie que vous avez déjà faite.</p>
+      </div>
+
+      <div class="step">
+        <h2>2. Le home trainer</h2>
+        <div class="row">
+          <button id="bTrainer">Connecter le home trainer</button>
+          <button id="bHr">Ceinture cardio</button>
+        </div>
+        <span class="info" id="btInfo">Pas connecté : mode simulation (curseur ou flèches ↑ ↓).</span>
+        <p class="note">Bluetooth : Chrome ou Edge sur ordinateur ou Android. Trainers compatibles FTMS (Wahoo, Tacx, Elite, Saris, JetBlack…).</p>
+      </div>
+
+      <div class="step">
+        <h2>3. Vos réglages</h2>
+        <div class="row">
+          <label class="f">Votre poids (kg)<input type="number" id="wRider" min="30" max="200" value="75"></label>
+          <label class="f">Poids du vélo (kg)<input type="number" id="wBike" min="5" max="30" value="9"></label>
+        </div>
+        <label class="f">Difficulté du home trainer : <span id="diffVal">50</span> %<input type="range" id="diff" min="0" max="100" step="5" value="50"></label>
+        <p class="note">À 50 %, une pente de 8 % se ressent comme 4 % sur le trainer (comme le réglage de Zwift). La vitesse à l'écran reste calculée avec la vraie pente.</p>
+      </div>
+
+      <div class="row" style="padding-top:8px">
+        <button class="go" id="bGo" disabled>Rouler</button>
+        <button id="bRestart" hidden>Recommencer</button>
+      </div>
+    </div>
+  </div>
+  <div class="card toast" id="toast"></div>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const STEP=5, VIEW=700, RW=3.5, GW=70, CAM_BACK=9, CAM_H=2.6;
+const ls={get(k,d){try{const v=localStorage.getItem('maroute.'+k);return v===null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem('maroute.'+k,v)}catch(e){}}};
+
+/* ---------- parcours ---------- */
+let R=null; // route
+function buildRoute(raw,name){
+  const pts=[];
+  for(const p of raw){const q=pts[pts.length-1];if(!q||Math.hypot(p.x-q.x,p.y-q.y)>0.5)pts.push(p)}
+  if(pts.length<2)throw new Error('trop peu de points');
+  const cum=[0];for(let i=1;i<pts.length;i++)cum.push(cum[i-1]+Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y));
+  const total=cum[cum.length-1];if(total<200)throw new Error('parcours trop court');
+  const n=Math.floor(total/STEP)+1;let X=new Float64Array(n),Y=new Float64Array(n),Z=new Float64Array(n);
+  let j=0;for(let i=0;i<n;i++){const s=i*STEP;while(j<pts.length-2&&cum[j+1]<s)j++;const t=Math.min(1,Math.max(0,(s-cum[j])/((cum[j+1]-cum[j])||1)));X[i]=pts[j].x+(pts[j+1].x-pts[j].x)*t;Y[i]=pts[j].y+(pts[j+1].y-pts[j].y)*t;Z[i]=pts[j].z+(pts[j+1].z-pts[j].z)*t}
+  const smooth=(A,w)=>{const B=new Float64Array(A.length);for(let i=0;i<A.length;i++){let s=0,c=0;for(let k=-w;k<=w;k++){const q=i+k;if(q>=0&&q<A.length){s+=A[q];c++}}B[i]=s/c}return B};
+  X=smooth(X,2);Y=smooth(Y,2);Z=smooth(smooth(Z,6),6);
+  const G=new Float64Array(n);let gain=0;
+  for(let i=0;i<n-1;i++){G[i]=Math.max(-.25,Math.min(.25,(Z[i+1]-Z[i])/STEP));if(Z[i+1]>Z[i])gain+=Z[i+1]-Z[i]}
+  G[n-1]=G[n-2];
+  let minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9,minZ=1e9,maxZ=-1e9;
+  for(let i=0;i<n;i++){minX=Math.min(minX,X[i]);maxX=Math.max(maxX,X[i]);minY=Math.min(minY,Y[i]);maxY=Math.max(maxY,Y[i]);minZ=Math.min(minZ,Z[i]);maxZ=Math.max(maxZ,Z[i])}
+  return {name,X,Y,Z,G,n,total:(n-1)*STEP,gain,minX,maxX,minY,maxY,minZ,maxZ};
+}
+function frame(d){ // position + normale (vers la droite) à la distance d
+  d=Math.max(0,Math.min(R.total-0.01,d));const i=Math.min(R.n-2,Math.floor(d/STEP)),t=d/STEP-i;
+  const dx=R.X[i+1]-R.X[i],dy=R.Y[i+1]-R.Y[i],L=Math.hypot(dx,dy)||1;
+  return {x:R.X[i]+dx*t,y:R.Y[i]+dy*t,z:R.Z[i]+(R.Z[i+1]-R.Z[i])*t,hx:dx/L,hy:dy/L,i};
+}
+function parseGPX(text){
+  const doc=new DOMParser().parseFromString(text,'application/xml');
+  if(doc.getElementsByTagName('parsererror').length)throw new Error('fichier GPX illisible');
+  let els=[...doc.getElementsByTagName('trkpt')];if(!els.length)els=[...doc.getElementsByTagName('rtept')];
+  if(!els.length)throw new Error('aucun point trouvé dans le fichier');
+  const ll=els.map(e=>{const el=e.getElementsByTagName('ele')[0];return{lat:+e.getAttribute('lat'),lon:+e.getAttribute('lon'),ele:el?parseFloat(el.textContent):NaN}}).filter(p=>isFinite(p.lat)&&isFinite(p.lon));
+  const lat0=ll[0].lat,lon0=ll[0].lon,c=Math.cos(lat0*Math.PI/180);
+  const noEle=ll.every(p=>!isFinite(p.ele));
+  let last=0;const raw=ll.map(p=>{if(isFinite(p.ele))last=p.ele;return{x:(p.lon-lon0)*c*111320,y:(p.lat-lat0)*110540,z:last}});
+  const nm=doc.getElementsByTagName('name')[0];
+  return {raw,name:nm&&nm.textContent.trim()?nm.textContent.trim():'Mon parcours',noEle};
+}
+function demoRoute(){
+  const raw=[];for(let k=0;k<=1800;k++){const a=k/1800*Math.PI*2;const r=950+260*Math.sin(3*a)+110*Math.sin(7*a+1);
+    raw.push({x:r*Math.cos(a),y:r*Math.sin(a),z:120+45*Math.sin(2*a)+28*Math.sin(5*a+.5)+9*Math.sin(13*a)})}
+  return buildRoute(raw,'Boucle de démo (parcours fictif)');
+}
+
+/* ---------- état ---------- */
+const S={d:0,v:0,riding:false,started:false,done:false,time:0,energy:0,climbed:0,phase:0,pitch:0,maxP:0};
+const live={power:0,cad:null,hr:null,t:0};
+const simPow=$('simPow');
+const fmt=(x,dec)=>x.toFixed(dec).replace('.',',');
+const fmtT=s=>{s=Math.floor(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),ss=s%60;return(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(ss).padStart(2,'0')};
+function toast(msg,ms=2600){const t=$('toast');t.textContent=msg;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',ms)}
+
+for(const id of ['wRider','wBike','diff']){$(id).value=ls.get(id,$(id).value)}
+$('diffVal').textContent=$('diff').value;
+$('diff').oninput=e=>{$('diffVal').textContent=e.target.value;ls.set('diff',e.target.value);lastSent=null};
+$('wRider').onchange=e=>ls.set('wRider',e.target.value);$('wBike').onchange=e=>ls.set('wBike',e.target.value);
+simPow.oninput=()=>$('simVal').textContent=simPow.value;
+
+function setRoute(r,warn){
+  R=r;S.d=0;S.v=0;S.time=0;S.energy=0;S.climbed=0;S.started=false;S.done=false;S.maxP=0;
+  const info=$('routeInfo');info.className='info ok';
+  info.textContent=`${r.name} · ${fmt(r.total/1000,1)} km · D+ ${Math.round(r.gain)} m`+(warn?' · sans altitude : parcours plat':'');
+  $('bGo').disabled=false;$('bGo').textContent='Rouler';$('bRestart').hidden=true;$('summary').hidden=true;
+  $('vTot').textContent='/ '+fmt(r.total/1000,1)+' km';
+  drawProfileBase();drawMiniBase();
+}
+function loadFile(f){
+  if(!f)return;const rd=new FileReader();
+  rd.onload=()=>{try{const g=parseGPX(rd.result);setRoute(buildRoute(g.raw,g.name),g.noEle)}catch(e){const i=$('routeInfo');i.className='info err';i.textContent='Impossible de lire ce fichier : '+e.message}};
+  rd.readAsText(f);
+}
+$('file').onchange=e=>loadFile(e.target.files[0]);
+const drop=$('drop');
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('hot')};drop.ondragleave=()=>drop.classList.remove('hot');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('hot');loadFile(e.dataTransfer.files[0])};
+$('bDemo').onclick=()=>setRoute(demoRoute());
+
+function openPanel(){$('ov').hidden=false;S.riding=false;$('bPause').textContent='Reprendre'}
+function go(){if(!R)return;$('ov').hidden=true;S.riding=true;S.started=true;$('bPause').textContent='Pause';$('bGo').textContent='Reprendre';$('bRestart').hidden=false;lastSent=null}
+$('bGo').onclick=()=>{if(S.done)setRoute(R);go()};
+$('bRestart').onclick=()=>{setRoute(R);go()};
+$('bMenu').onclick=openPanel;
+$('bPause').onclick=()=>{if(!R)return;if(S.riding){S.riding=false;$('bPause').textContent='Reprendre'}else if(!S.done)go()};
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;
+  if(e.key==='ArrowUp'){simPow.value=+simPow.value+10;simPow.oninput();e.preventDefault()}
+  if(e.key==='ArrowDown'){simPow.value=+simPow.value-10;simPow.oninput();e.preventDefault()}
+  if(e.key===' '&&$('ov').hidden){$('bPause').click();e.preventDefault()}});
+
+/* ---------- Bluetooth ---------- */
+const BT={dev:null,cp:null,q:Promise.resolve(),crank:null,crankT:0};
+function btMsg(t,cls){const i=$('btInfo');i.textContent=t;i.className='info '+(cls||'')}
+function btErr(e){
+  if(e&&e.name==='NotFoundError')return; // annulé par l'utilisateur
+  if(e&&(e.name==='SecurityError'||e.name==='NotAllowedError'))btMsg("Le Bluetooth est bloqué dans cet aperçu. Ouvrez le fichier ma-route.html directement dans Chrome ou Edge.",'err');
+  else btMsg('Connexion impossible : '+(e&&e.message||e),'err');
+}
+function noBT(){btMsg("Ce navigateur n'a pas le Bluetooth web. Utilisez Chrome ou Edge (ordinateur, Android) ; sur iPhone, l'appli Bluefy.",'err')}
+function cpWrite(bytes){
+  if(!BT.cp)return Promise.resolve();
+  BT.q=BT.q.then(()=>{const b=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);return BT.cp.writeValueWithResponse?BT.cp.writeValueWithResponse(b):BT.cp.writeValue(b)}).catch(()=>{});
+  return BT.q;
+}
+function parseBike(dv){
+  const f=dv.getUint16(0,true);let o=2;const L=dv.byteLength;
+  if(!(f&1))o+=2; if(f&2)o+=2;
+  if(f&4&&o+2<=L){live.cad=dv.getUint16(o,true)/2;o+=2}
+  if(f&8)o+=2; if(f&16)o+=3; if(f&32)o+=2;
+  if(f&64&&o+2<=L){live.power=Math.max(0,dv.getInt16(o,true));o+=2;live.t=performance.now()}
+  if(f&128)o+=2; if(f&256)o+=5;
+  if(f&512&&o<L&&!BT.hrDev){live.hr=dv.getUint8(o)||null}
+}
+function parsePower(dv){
+  const f=dv.getUint16(0,true);live.power=Math.max(0,dv.getInt16(2,true));live.t=performance.now();
+  let o=4;if(f&1)o+=1;if(f&4)o+=2;if(f&16)o+=6;
+  if(f&32&&o+4<=dv.byteLength){const rev=dv.getUint16(o,true),t=dv.getUint16(o+2,true),now=performance.now();
+    if(BT.crank){const dr=(rev-BT.crank.rev)&0xffff,dt=((t-BT.crank.t)&0xffff)/1024;
+      if(dr>0&&dt>0){live.cad=Math.min(200,dr/dt*60);BT.crankT=now}else if(now-BT.crankT>3000)live.cad=0}
+    BT.crank={rev,t}}
+}
+$('bTrainer').onclick=async()=>{
+  if(!navigator.bluetooth)return noBT();
+  try{
+    const dev=await navigator.bluetooth.requestDevice({filters:[{services:[0x1826]},{services:[0x1818]}],optionalServices:[0x1826,0x1818]});
+    btMsg('Connexion à '+(dev.name||'home trainer')+'…');
+    dev.addEventListener('gattserverdisconnected',()=>{BT.cp=null;live.t=0;btMsg('Home trainer déconnecté. Reconnectez-le pour continuer.','err');$('simBox').classList.add('on')});
+    const srv=await dev.gatt.connect();BT.dev=dev;
+    let ftms=null;try{ftms=await srv.getPrimaryService(0x1826)}catch(e){}
+    if(ftms){
+      const data=await ftms.getCharacteristic(0x2AD2);data.addEventListener('characteristicvaluechanged',e=>parseBike(e.target.value));await data.startNotifications();
+      try{const cp=await ftms.getCharacteristic(0x2AD9);await cp.startNotifications();BT.cp=cp;await cpWrite([0x00]);await cpWrite([0x07]);
+        btMsg((dev.name||'Home trainer')+' connecté · la résistance suit la pente','ok')}
+      catch(e){btMsg((dev.name||'Home trainer')+' connecté (puissance seulement, pas de contrôle de résistance)','ok')}
+    }else{
+      const ps=await srv.getPrimaryService(0x1818);const m=await ps.getCharacteristic(0x2A63);
+      m.addEventListener('characteristicvaluechanged',e=>parsePower(e.target.value));await m.startNotifications();
+      btMsg((dev.name||'Capteur')+' connecté (capteur de puissance, sans contrôle de résistance)','ok');
+    }
+    $('simBox').classList.remove('on');lastSent=null;
+  }catch(e){btErr(e)}
+};
+$('bHr').onclick=async()=>{
+  if(!navigator.bluetooth)return noBT();
+  try{const dev=await navigator.bluetooth.requestDevice({filters:[{services:[0x180D]}]});const srv=await dev.gatt.connect();
+    const c=await(await srv.getPrimaryService(0x180D)).getCharacteristic(0x2A37);
+    c.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;live.hr=(v.getUint8(0)&1)?v.getUint16(1,true):v.getUint8(1)});
+    await c.startNotifications();BT.hrDev=dev;$('bHr').textContent='Cardio connecté';
+    dev.addEventListener('gattserverdisconnected',()=>{BT.hrDev=null;live.hr=null;$('bHr').textContent='Ceinture cardio'});
+  }catch(e){btErr(e)}
+};
+let lastSent=null,lastSentAt=0;
+function sendGrade(g,now){
+  if(!BT.cp)return;const eff=g*(+$('diff').value/100);
+  if(lastSent!==null&&Math.abs(eff-lastSent)<0.002&&now-lastSentAt<5000)return;
+  if(now-lastSentAt<1000)return;
+  lastSent=eff;lastSentAt=now;
+  const v=Math.round(Math.max(-0.2,Math.min(0.2,eff))*10000);
+  const b=new Uint8Array(7),dv=new DataView(b.buffer);b[0]=0x11;dv.setInt16(1,0,true);dv.setInt16(3,v,true);b[5]=40;b[6]=51;
+  cpWrite(b);
+}
+$('simBox').classList.add('on');
+
+/* ---------- physique ---------- */
+function physics(dt,now){
+  const trainer=BT.dev&&BT.dev.gatt.connected&&now-live.t<3000;
+  const P=trainer?live.power:(+simPow.value);
+  if(!trainer)live.cad=P>0?Math.round(78+P/25):0;
+  const g=R.G[Math.min(R.n-1,Math.floor(S.d/STEP))];
+  const m=(+$('wRider').value||75)+(+$('wBike').value||9);
+  const th=Math.atan(g),F=m*9.81*(0.004*Math.cos(th)+Math.sin(th))+0.5*1.2*0.32*S.v*S.v;
+  const a=(P*0.975/Math.max(S.v,1.5)-F)/m;
+  S.v=Math.max(0,Math.min(25,S.v+a*dt));
+  const z0=frame(S.d).z;S.d+=S.v*dt;const z1=frame(S.d).z;if(z1>z0)S.climbed+=z1-z0;
+  S.time+=dt;S.energy+=P*dt;S.maxP=Math.max(S.maxP,P);S.P=P;
+  S.phase+=(live.cad||0)/60*Math.PI*2*dt;
+  sendGrade(g,now);
+  if(S.d>=R.total-1){S.d=R.total-1;finish()}
+}
+function finish(){
+  S.riding=false;S.done=true;cpWrite(new Uint8Array([0x11,0,0,0,0,40,51]));
+  $('pTitle').textContent='Arrivée !';$('pLead').textContent=R.name;
+  const items=[['Distance',fmt(R.total/1000,2)+' km'],['Temps',fmtT(S.time)],['Vitesse moy.',fmt(R.total/S.time*3.6,1)+' km/h'],['Puissance moy.',Math.round(S.energy/S.time)+' W'],['Puissance max',Math.round(S.maxP)+' W'],['Dénivelé',Math.round(S.climbed)+' m'],['Énergie',Math.round(S.energy/1000)+' kJ']];
+  $('sumGrid').innerHTML=items.map(()=>'<div><b></b><span class="num"></span></div>').join('');
+  [...$('sumGrid').children].forEach((el,i)=>{el.children[0].textContent=items[i][0];el.children[1].textContent=items[i][1]});
+  $('summary').hidden=false;$('bGo').textContent='Rouler encore';$('ov').hidden=false;
+}
+
+/* ---------- rendu 3D ---------- */
+const cv=$('scene'),ctx=cv.getContext('2d');let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(2,devicePixelRatio||1);for(const c of [cv,$('prof'),$('mini')]){c.width=c.clientWidth*DPR;c.height=c.clientHeight*DPR}W=cv.clientWidth;H=cv.clientHeight;if(R){drawProfileBase();drawMiniBase()}}
+const ro=new ResizeObserver(resize);ro.observe(cv);
+const HAZE=[196,222,233];
+const mix=(c,t)=>`rgb(${c.map((v,k)=>Math.round(v+(HAZE[k]-v)*t)).join(',')})`;
+const hash=i=>{let x=Math.sin(i*127.1+311.7)*43758.5453;return x-Math.floor(x)};
+const mountain=a=>0.55+0.25*Math.sin(3*a+1)+0.15*Math.sin(7*a)+0.08*Math.sin(17*a+2)+0.05*Math.sin(31*a);
+
+function render(){
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  const focal=Math.min(W*1.1,H*1.05);
+  const camD=S.d-CAM_BACK;let cam=frame(Math.max(0,camD));
+  if(camD<0){cam={...cam,x:cam.x+cam.hx*camD,y:cam.y+cam.hy*camD}}
+  const look=frame(S.d+18),cz=cam.z+CAM_H;
+  let yaw=Math.atan2(look.y-cam.y,look.x-cam.x);const cy=Math.cos(yaw),sy=Math.sin(yaw);
+  const pt=(frame(S.d+30).z-cam.z)/37;S.pitch+=(pt-S.pitch)*0.08;
+  const hor=H*0.4+S.pitch*focal*0.8;
+  const P=(x,y,z)=>{const dx=x-cam.x,dy=y-cam.y,f=dx*cy+dy*sy,r=dx*sy-dy*cy;return[W/2+r/f*focal,hor-((z-cz)/f)*focal,f]};
+  // ciel
+  const sk=ctx.createLinearGradient(0,0,0,hor);sk.addColorStop(0,'#3f8fd2');sk.addColorStop(1,'#c4dee9');ctx.fillStyle=sk;ctx.fillRect(0,0,W,H);
+  const sunX=W/2+Math.tan(((yaw-0.6+Math.PI*3)%(Math.PI*2))-Math.PI)*focal;
+  if(sunX>-80&&sunX<W+80){ctx.fillStyle='rgba(255,247,214,.9)';ctx.beginPath();ctx.arc(sunX,hor*0.35,28,0,7);ctx.fill()}
+  for(const [amp,col,par] of [[0.16,'#8fb2c6',0.5],[0.1,'#7ea38f',1]]){
+    ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(0,hor+2);
+    for(let x=0;x<=W+8;x+=8){const a=yaw*par-Math.atan2(x-W/2,focal);ctx.lineTo(x,hor-mountain(a*(par<1?1:1.7))*H*amp)}
+    ctx.lineTo(W,hor+2);ctx.closePath();ctx.fill()}
+  ctx.fillStyle=mix([88,148,70],0.75);ctx.fillRect(0,hor,W,H-hor);
+  // segments, du plus loin au plus proche
+  const dStart=Math.max(0,camD+1),iStart=Math.floor(dStart/STEP),iEnd=Math.min(R.n-2,Math.floor((S.d+VIEW)/STEP));
+  const riderI=Math.floor(S.d/STEP);
+  const quad=(a,b,c,d,col,seam)=>{ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c[0],c[1]);ctx.lineTo(d[0],d[1]);ctx.closePath();ctx.fill();if(seam){ctx.strokeStyle=col;ctx.lineWidth=1;ctx.stroke()}};
+  for(let i=iEnd;i>=iStart;i--){
+    const A=frame(Math.max(dStart,i*STEP)),B=frame((i+1)*STEP);
+    const nax=A.hy,nay=-A.hx,nbx=B.hy,nby=-B.hx;
+    const e=(F,nx,ny,o)=>P(F.x+nx*o,F.y+ny*o,F.z);
+    const aL=e(A,nax,nay,-GW),aR=e(A,nax,nay,GW),bL=e(B,nbx,nby,-GW),bR=e(B,nbx,nby,GW);
+    if(aL[2]<0.4||aR[2]<0.4||bL[2]<0.4||bR[2]<0.4)continue;
+    const fog=Math.min(1,Math.pow(Math.max(0,(A.x-cam.x)*cy+(A.y-cam.y)*sy)/VIEW,1.1));
+    const band=Math.floor(i*STEP/20)%2;
+    quad(aL,aR,bR,bL,mix(band?[92,155,74]:[84,144,64],fog),1);
+    const ra=e(A,nax,nay,-RW),rb=e(A,nax,nay,RW),rc=e(B,nbx,nby,RW),rd=e(B,nbx,nby,-RW);
+    quad(ra,rb,rc,rd,mix(band?[86,92,99]:[80,86,93],fog),1);
+    const ew=0.15;
+    quad(ra,e(A,nax,nay,-RW+ew),e(B,nbx,nby,-RW+ew),rd,mix([235,235,230],fog));
+    quad(e(A,nax,nay,RW-ew),rb,rc,e(B,nbx,nby,RW-ew),mix([235,235,230],fog));
+    if(i%3===0)quad(e(A,nax,nay,-0.08),e(A,nax,nay,0.08),e(B,nbx,nby,0.08),e(B,nbx,nby,-0.08),mix([240,214,120],fog));
+    // arbres
+    if(hash(i)<0.33){
+      const side=hash(i+7)<0.5?-1:1,off=side*(RW+5+hash(i+3)*45),h=6+hash(i+5)*8;
+      const b=P(A.x+nax*off,A.y+nay*off,A.z);
+      if(b[2]>2){const k=focal/b[2],tw=Math.max(1,0.35*k);
+        ctx.fillStyle=mix([92,66,44],fog);ctx.fillRect(b[0]-tw/2,b[1]-h*0.3*k,tw,h*0.3*k);
+        for(const [y0,w0,c] of [[0.22,0.32,[44,104,58]],[0.5,0.24,[56,122,66]]]){
+          ctx.fillStyle=mix(c,fog);ctx.beginPath();ctx.moveTo(b[0],b[1]-h*k);ctx.lineTo(b[0]-h*w0*k,b[1]-h*y0*k);ctx.lineTo(b[0]+h*w0*k,b[1]-h*y0*k);ctx.closePath();ctx.fill()}}
+    }
+    if(i===riderI)drawRider(P,focal);
+  }
+  if(riderI<iStart||riderI>iEnd)drawRider(P,focal);
+}
+function drawRider(P,focal){
+  const F=frame(S.d),off=0.5,b=P(F.x+F.hy*off,F.y-F.hx*off,F.z);if(b[2]<1)return;
+  const k=focal/b[2],x=b[0],y=b[1];
+  ctx.fillStyle='rgba(0,0,0,.22)';ctx.beginPath();ctx.ellipse(x,y,0.45*k,0.08*k,0,0,7);ctx.fill();
+  ctx.fillStyle='#1b1f24';ctx.beginPath();ctx.roundRect(x-0.03*k,y-0.68*k,0.06*k,0.68*k,0.03*k);ctx.fill();
+  const hipY=y-0.98*k,s=Math.sin(S.phase);
+  ctx.lineCap='round';
+  for(const [side,ph] of [[-1,s],[1,-s]]){
+    const fy=y-0.36*k+ph*0.16*k,kneeY=hipY+0.3*k+ph*0.12*k,kx=x+side*0.15*k;
+    ctx.strokeStyle='#e2b893';ctx.lineWidth=0.1*k;ctx.beginPath();ctx.moveTo(kx,kneeY);ctx.lineTo(x+side*0.1*k,fy);ctx.stroke();
+    ctx.strokeStyle='#14181c';ctx.lineWidth=0.14*k;ctx.beginPath();ctx.moveTo(x+side*0.1*k,hipY);ctx.lineTo(kx,kneeY);ctx.stroke();
+    ctx.fillStyle='#14181c';ctx.fillRect(x+side*0.1*k-0.05*k,fy-0.02*k,0.1*k,0.07*k);
+  }
+  ctx.fillStyle='#14181c';ctx.beginPath();ctx.ellipse(x,hipY,0.17*k,0.07*k,0,0,7);ctx.fill();
+  ctx.fillStyle='#ff5a1f';ctx.beginPath();ctx.moveTo(x-0.17*k,hipY);ctx.lineTo(x-0.22*k,y-1.36*k);ctx.lineTo(x+0.22*k,y-1.36*k);ctx.lineTo(x+0.17*k,hipY);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#ffffff';ctx.fillRect(x-0.2*k,y-1.22*k,0.4*k,0.05*k);
+  ctx.strokeStyle='#e2b893';ctx.lineWidth=0.07*k;
+  for(const sd of [-1,1]){ctx.beginPath();ctx.moveTo(x+sd*0.2*k,y-1.32*k);ctx.lineTo(x+sd*0.26*k,y-1.05*k);ctx.stroke()}
+  ctx.fillStyle='#2a2f35';ctx.fillRect(x-0.3*k,y-1.06*k,0.6*k,0.04*k);
+  ctx.fillStyle='#e2b893';ctx.beginPath();ctx.arc(x,y-1.47*k,0.1*k,0,7);ctx.fill();
+  ctx.fillStyle='#111';ctx.beginPath();ctx.ellipse(x,y-1.51*k,0.13*k,0.09*k,0,Math.PI,0);ctx.fill();
+}
+
+/* ---------- profil et carte ---------- */
+let profImg=null,miniImg=null;
+function drawProfileBase(){
+  const c=$('prof'),g=c.getContext('2d'),w=c.width,h=c.height;if(!w||!R)return;g.clearRect(0,0,w,h);
+  const pad=6*DPR,zr=Math.max(20,R.maxZ-R.minZ),Y=z=>h-pad-(z-R.minZ)/zr*(h-pad*3);
+  for(let i=0;i<R.n-1;i+=Math.max(1,Math.floor(R.n/w))){
+    const x0=i/(R.n-1)*w,gr=R.G[i];g.fillStyle=gr>0.08?'#d8341a':gr>0.05?'#ff5a1f':gr>0.025?'#f5a524':gr>-0.01?'#9cbc5a':'#5b9fd1';
+    g.fillRect(x0,Y(R.Z[i]),Math.max(1,w/R.n*Math.max(1,Math.floor(R.n/w)))+0.5,h)}
+  g.fillStyle=getComputedStyle(document.body).color;g.font=`${12*DPR}px Inter,sans-serif`;
+  g.fillText(Math.round(R.maxZ)+' m',pad,pad+10*DPR);profImg=g.getImageData(0,0,w,h);
+}
+function drawMiniBase(){
+  const c=$('mini'),g=c.getContext('2d'),w=c.width,h=c.height;if(!w||!R)return;g.clearRect(0,0,w,h);
+  const sx=(R.maxX-R.minX)||1,sy=(R.maxY-R.minY)||1,s=Math.min((w-12*DPR)/sx,(h-12*DPR)/sy);
+  miniTf=p=>[(w-sx*s)/2+(p.x-R.minX)*s,(h+sy*s)/2-(p.y-R.minY)*s];
+  g.strokeStyle='#ff5a1f';g.lineWidth=2.5*DPR;g.lineJoin='round';g.beginPath();
+  for(let i=0;i<R.n;i+=2){const [x,y]=miniTf({x:R.X[i],y:R.Y[i]});i?g.lineTo(x,y):g.moveTo(x,y)}g.stroke();miniImg=g.getImageData(0,0,w,h);
+}
+let miniTf=null;
+function drawOverlays(){
+  const c=$('prof'),g=c.getContext('2d');if(profImg){g.putImageData(profImg,0,0);const x=S.d/R.total*c.width;
+    g.fillStyle='rgba(0,0,0,.12)';g.fillRect(0,0,x,c.height);g.fillStyle=getComputedStyle(document.body).color;g.fillRect(x-1.5*DPR,0,3*DPR,c.height)}
+  const m=$('mini'),gm=m.getContext('2d');if(miniImg&&miniTf){gm.putImageData(miniImg,0,0);const F=frame(S.d),[x,y]=miniTf(F);
+    gm.fillStyle='#fff';gm.strokeStyle='#111';gm.lineWidth=2*DPR;gm.beginPath();gm.arc(x,y,5*DPR,0,7);gm.fill();gm.stroke()}
+}
+
+/* ---------- boucle ---------- */
+let last=performance.now(),hudT=0;
+function hud(){
+  const g=R.G[Math.min(R.n-1,Math.floor(S.d/STEP))];
+  $('vPow').textContent=Math.round(S.P||0);$('vSpd').textContent=fmt(S.v*3.6,1);
+  $('vCad').textContent=live.cad==null?'–':Math.round(live.cad);
+  $('hrBox').hidden=live.hr==null;if(live.hr!=null)$('vHr').textContent=live.hr;
+  $('vGr').textContent=fmt(g*100,1);$('vGr').style.color=g>0.08?'#d8341a':g>0.05?'#ff5a1f':g>0.025?'#e0901a':g<-0.01?'#3b88c4':'';
+  $('vDist').textContent=fmt(S.d/1000,2);$('vTime').textContent=fmtT(S.time);
+}
+function loop(now){
+  const dt=Math.min(0.1,(now-last)/1000);last=now;
+  if(R){if(S.riding)physics(dt,now);if(W)render();if(now-hudT>120){hudT=now;hud();drawOverlays()}}
+  requestAnimationFrame(loop);
+}
+setRoute(demoRoute());S.P=0;
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
